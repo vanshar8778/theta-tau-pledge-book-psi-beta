@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { collection, doc, setDoc, updateDoc, onSnapshot, getDoc } from "firebase/firestore";
+import { collection, doc, setDoc, updateDoc, onSnapshot, getDoc, getDocs } from "firebase/firestore";
 import { db } from "./firebase";
 
 const PM_PASSWORD = import.meta.env.VITE_PM_PASSWORD || "thetataupledge";
@@ -217,6 +217,81 @@ function videoStillFrame(file) {
   });
 }
 
+// ── Photo export helpers: minimal store-only ZIP writer (JPEGs are already compressed). No dependencies. ──
+let CRC_TABLE = null;
+function crc32(bytes) {
+  if (!CRC_TABLE) {
+    CRC_TABLE = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+      CRC_TABLE[n] = c >>> 0;
+    }
+  }
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+function buildZip(files) {
+  const enc = new TextEncoder();
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name);
+    const crc  = crc32(f.data);
+    const size = f.data.length;
+
+    const local = new Uint8Array(30 + name.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, 0, true);
+    lv.setUint16(12, 0x21, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, size, true);
+    lv.setUint32(22, size, true);
+    lv.setUint16(26, name.length, true);
+    lv.setUint16(28, 0, true);
+    local.set(name, 30);
+    parts.push(local, f.data);
+
+    const cd = new Uint8Array(46 + name.length);
+    const cv = new DataView(cd.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, 0, true);
+    cv.setUint16(14, 0x21, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, size, true);
+    cv.setUint32(24, size, true);
+    cv.setUint16(28, name.length, true);
+    cv.setUint32(42, offset, true);
+    cd.set(name, 46);
+    central.push(cd);
+
+    offset += local.length + size;
+  }
+  const cdSize = central.reduce((s, c) => s + c.length, 0);
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end], { type: "application/zip" });
+}
+
+function safeName(s) { return String(s || "").replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40); }
+function stampOf(iso) { return String(iso || "").replace(/[-:T]/g, "").slice(0, 14); }
+
 export default function PledgeBook() {
   const [view,        setView]        = useState("pnm");
   const [submissions, setSubmissions] = useState([]);
@@ -266,6 +341,7 @@ export default function PledgeBook() {
   const [awardNote,    setAwardNote]    = useState("");
   const [awardError,   setAwardError]   = useState("");
   const [awardSuccess, setAwardSuccess] = useState(false);
+  const [photoZipStatus, setPhotoZipStatus] = useState("");
 
   // Scavenger hunt — shared/live config
   const [scavActive, setScavActive] = useState(false);
@@ -610,6 +686,56 @@ export default function PledgeBook() {
     a.download = `theta-tau-submissions-${new Date().toISOString().slice(0,10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  }
+
+  // Download every submitted photo (activities + scav hunt) as one ZIP, oldest first. Skips rejected ones.
+  async function downloadAllPhotos() {
+    setPhotoZipStatus("Fetching photos…");
+    try {
+      const [actSnap, scavSnap] = await Promise.all([
+        getDocs(collection(db, "photos")),
+        getDocs(collection(db, "scavPhotos")),
+      ]);
+      const files = [];
+      const add = (folder, base, id, dataUrl) => {
+        const comma = typeof dataUrl === "string" ? dataUrl.indexOf(",") : -1;
+        if (comma < 0) return;
+        const bin   = atob(dataUrl.slice(comma + 1));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        files.push({ name: `${folder}/${base}_${id.slice(0, 6)}.jpg`, data: bytes });
+      };
+      actSnap.forEach(d => {
+        const s = submissions.find(x => x.id === d.id);
+        if (!s || s.status === "rejected") return;
+        const label = ACTIVITY_TYPES.find(a => a.id === s.type)?.label || s.type;
+        add("activities", `${stampOf(s.submittedAt)}_${safeName(s.pnmName)}_${safeName(label)}`, d.id, d.data().data);
+      });
+      scavSnap.forEach(d => {
+        const s = scavSubs.find(x => x.id === d.id);
+        if (!s || s.status === "rejected") return;
+        add("scavenger_hunt", `${stampOf(s.submittedAt)}_${safeName(s.group)}_${s.category}${s.number}`, d.id, d.data().data);
+      });
+      if (files.length === 0) {
+        setPhotoZipStatus("No photos found");
+        setTimeout(() => setPhotoZipStatus(""), 3000);
+        return;
+      }
+      files.sort((a, b) => a.name.localeCompare(b.name));
+      setPhotoZipStatus(`Zipping ${files.length} photos…`);
+      const blob = buildZip(files);
+      const url  = URL.createObjectURL(blob);
+      const a    = document.createElement("a");
+      a.href = url;
+      a.download = `theta-tau-photos-${new Date().toISOString().slice(0,10)}.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      setPhotoZipStatus(`Downloaded ${files.length} photos ✓`);
+      setTimeout(() => setPhotoZipStatus(""), 4000);
+    } catch (e) {
+      console.error("Photo download failed:", e);
+      setPhotoZipStatus("Failed — try again");
+    }
   }
 
   async function savePoints() {
@@ -1542,6 +1668,10 @@ export default function PledgeBook() {
                   <div style={{ fontSize:11, color:"#aaa", marginBottom:10 }}>Download all submissions as CSV</div>
                   <button onClick={exportCSV} style={btn({ width:"100%", padding:"7px", background:"#2E8B57", color:"white", fontSize:12 })}>
                     ↓ Export CSV
+                  </button>
+                  <button onClick={downloadAllPhotos} disabled={photoZipStatus.endsWith("…")}
+                    style={btn({ width:"100%", padding:"7px", marginTop:6, background: photoZipStatus.endsWith("…") ? "#aaa" : "#1A2035", color:"#C9A84C", fontSize:12 })}>
+                    {photoZipStatus || "↓ Download All Photos (ZIP)"}
                   </button>
                   <div style={{ fontSize:10, color:"#ccc", marginTop:8 }}>
                     {submissions.length} total submissions
