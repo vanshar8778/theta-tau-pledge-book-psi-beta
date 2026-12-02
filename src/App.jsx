@@ -925,6 +925,9 @@ export default function PledgeBook() {
               <button onClick={() => setPnmScreen("form")} style={btn({ width:"100%", padding:14, fontSize:14, background:"#1A2035", color:"#C9A84C", marginBottom:10 })}>
                 + LOG ACTIVITY
               </button>
+              <button onClick={() => setPnmScreen("history")} style={btn({ width:"100%", padding:14, fontSize:14, background:"white", color:"#1A2035", border:"1px solid #E0DDD5", marginBottom:10 })}>
+                📋 MY ACTIVITIES
+              </button>
               <button onClick={() => setPnmScreen("scav")} style={btn({ width:"100%", padding:14, fontSize:14, background: scavActive ? "#C9A84C" : "#EDEBE3", color: scavActive ? "#1A2035" : "#aaa", marginBottom:10 })}>
                 🗺️ {scavActive ? "SCAVENGER HUNT — LIVE" : "Scavenger Hunt"}
               </button>
@@ -934,6 +937,50 @@ export default function PledgeBook() {
               </button>
             </div>
           )}
+
+          {/* MY ACTIVITIES — own submissions only, no points; PM manual awards stay hidden */}
+          {pnmScreen === "history" && (() => {
+            const mine = submissions
+              .filter(s => s.pnmName === pnmName && !s.manualAward && s.type !== "bonus")
+              .sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
+            return (
+              <div>
+                <button onClick={() => setPnmScreen("home")} style={btn({ background:"none", color:"#888", fontSize:13, marginBottom:14, fontWeight:600, padding:0 })}>
+                  ← Back
+                </button>
+                <div style={{ fontWeight:800, fontSize:20, color:"#1A2035", marginBottom:2 }}>My Activities</div>
+                <div style={{ color:"#aaa", fontSize:12, marginBottom:14 }}>
+                  {mine.length} logged{mine.filter(s => s.status === "pending").length > 0 ? ` · ${mine.filter(s => s.status === "pending").length} waiting on PM review` : ""}
+                </div>
+                {mine.length === 0 ? (
+                  <div style={{ background:"white", borderRadius:8, padding:"36px 20px", textAlign:"center", color:"#ccc", fontSize:13 }}>
+                    Nothing logged yet
+                  </div>
+                ) : (
+                  <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+                    {mine.map(sub => {
+                      const t = ACTIVITY_TYPES.find(a => a.id === sub.type);
+                      const who = sub.contactName || sub.eventName || "";
+                      return (
+                        <div key={sub.id} style={{ background:"white", borderRadius:6, borderLeft:`4px solid ${STATUS_COLORS[sub.status] || "#ccc"}`, padding:"10px 12px" }}>
+                          <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", gap:10 }}>
+                            <div style={{ fontWeight:700, fontSize:14, color:"#1A2035" }}>{t ? `${t.icon} ${t.label}` : sub.type}</div>
+                            <span style={{ fontSize:10, padding:"2px 8px", borderRadius:10, background:STATUS_BG[sub.status], color:STATUS_COLORS[sub.status], fontWeight:700, flexShrink:0, textTransform:"capitalize" }}>
+                              {sub.status}
+                            </span>
+                          </div>
+                          {who && <div style={{ fontSize:13, color:"#555", marginTop:3 }}>{who}</div>}
+                          <div style={{ fontSize:11, color:"#bbb", marginTop:3 }}>
+                            {sub.date}{sub.notes ? ` · ${sub.notes}` : ""}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* SCAVENGER HUNT */}
           {pnmScreen === "scav" && (
