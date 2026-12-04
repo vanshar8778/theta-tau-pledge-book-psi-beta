@@ -56,13 +56,13 @@ const PNM_PASSWORDS = {
 };
 
 const ACTIVITY_TYPES = [
+  { id: "event",            label: "Event Attendance",       icon: "📅", detail: "event"  },
   { id: "interview_active", label: "Interview with Active", icon: "🤝", detail: "active" },
   { id: "sig_active",       label: "Sig with Active",       icon: "✍️", detail: "active" },
   { id: "pnm_interview",    label: "1-on-1 PNM Interview",  icon: "💬", detail: "pnm"    },
-  { id: "event",            label: "Event Attendance",       icon: "📅", detail: "event"  },
 ];
 
-const DEFAULT_POINTS = { interview_active: 2, sig_active: 1.5, pnm_interview: 1, event: 1 };
+const DEFAULT_POINTS = { event: 1, interview_active: 2, sig_active: 1.5, pnm_interview: 1 };
 const STATUS_COLORS  = { pending: "#C9A84C", approved: "#2E8B57", rejected: "#B83232" };
 const STATUS_BG      = { pending: "#FDF8EC", approved: "#EDF7F1", rejected: "#FBEAEA" };
 
@@ -342,6 +342,10 @@ export default function PledgeBook() {
   const [awardError,   setAwardError]   = useState("");
   const [awardSuccess, setAwardSuccess] = useState(false);
   const [photoZipStatus, setPhotoZipStatus] = useState("");
+  // Leaderboard sort: by points (default) or alphabetical
+  const [sortAlpha, setSortAlpha] = useState(false);
+  // PM kill-switch for PNM activity logging (missing doc = open)
+  const [loggingOpen, setLoggingOpen] = useState(true);
 
   // Scavenger hunt — shared/live config
   const [scavActive, setScavActive] = useState(false);
@@ -406,6 +410,15 @@ export default function PledgeBook() {
         if (snap.exists()) setPointsHistory(snap.data().periods || []);
       },
       (err) => console.error("Points history error:", err)
+    );
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    const unsub = onSnapshot(
+      doc(db, "settings", "logging"),
+      (snap) => setLoggingOpen(snap.exists() ? snap.data().open !== false : true),
+      (err) => console.error("Logging setting error:", err)
     );
     return () => unsub();
   }, []);
@@ -526,7 +539,14 @@ export default function PledgeBook() {
     setPnmScreen("home");
   }
 
+  async function toggleLogging() {
+    try {
+      await setDoc(doc(db, "settings", "logging"), { open: !loggingOpen });
+    } catch (e) { console.error("Failed to toggle logging:", e); }
+  }
+
   async function handleSubmit() {
+    if (!loggingOpen) { setFormError("Activity logging is closed."); return; }
     const err = validateForm();
     if (err) { setFormError(err); return; }
     setFormError("");
@@ -1048,9 +1068,16 @@ export default function PledgeBook() {
                 <div style={{ color:"#aaa", fontSize:13, marginTop:2 }}>Log your pledge activities below</div>
               </div>
 
-              <button onClick={() => setPnmScreen("form")} style={btn({ width:"100%", padding:14, fontSize:14, background:"#1A2035", color:"#C9A84C", marginBottom:10 })}>
-                + LOG ACTIVITY
-              </button>
+              {loggingOpen ? (
+                <button onClick={() => setPnmScreen("form")} style={btn({ width:"100%", padding:14, fontSize:14, background:"#1A2035", color:"#C9A84C", marginBottom:10 })}>
+                  + LOG ACTIVITY
+                </button>
+              ) : (
+                <div style={{ background:"#EDEBE3", borderRadius:6, padding:"14px 16px", marginBottom:10, textAlign:"center" }}>
+                  <div style={{ fontWeight:800, fontSize:14, color:"#888" }}>🔒 Logging is closed</div>
+                  <div style={{ fontSize:12, color:"#aaa", marginTop:3 }}>Pledging is wrapping up — no new activities can be logged.</div>
+                </div>
+              )}
               <button onClick={() => setPnmScreen("scav")} style={btn({ width:"100%", padding:14, fontSize:14, background: scavActive ? "#C9A84C" : "#EDEBE3", color: scavActive ? "#1A2035" : "#aaa", marginBottom:10 })}>
                 🗺️ {scavActive ? "SCAVENGER HUNT — LIVE" : "Scavenger Hunt"}
               </button>
@@ -1234,7 +1261,17 @@ export default function PledgeBook() {
           )}
 
           {/* FORM */}
-          {pnmScreen === "form" && (
+          {pnmScreen === "form" && !loggingOpen && (
+            <div style={{ background:"white", borderRadius:8, padding:"44px 28px", textAlign:"center" }}>
+              <div style={{ fontSize:40, marginBottom:10 }}>🔒</div>
+              <div style={{ fontWeight:800, fontSize:18, color:"#1A2035", marginBottom:6 }}>Logging is closed</div>
+              <div style={{ color:"#aaa", fontSize:13, marginBottom:22 }}>Pledging is wrapping up — no new activities can be logged.</div>
+              <button onClick={() => setPnmScreen("home")} style={btn({ padding:"10px 28px", background:"#1A2035", color:"#C9A84C", fontSize:13 })}>
+                BACK TO HOME
+              </button>
+            </div>
+          )}
+          {pnmScreen === "form" && loggingOpen && (
             <div>
               <button onClick={() => setPnmScreen("home")} style={btn({ background:"none", color:"#888", fontSize:13, marginBottom:14, fontWeight:600, padding:0 })}>
                 ← Back
@@ -1315,9 +1352,11 @@ export default function PledgeBook() {
                 <button onClick={() => setPnmScreen("home")} style={btn({ padding:"10px 28px", background:"#1A2035", color:"#C9A84C", fontSize:13 })}>
                   BACK TO HOME
                 </button>
-                <button onClick={() => setPnmScreen("form")} style={btn({ padding:"10px 28px", background:"none", color:"#888", border:"1px solid #E0DDD5", fontWeight:600, fontSize:13 })}>
-                  Log Another
-                </button>
+                {loggingOpen && (
+                  <button onClick={() => setPnmScreen("form")} style={btn({ padding:"10px 28px", background:"none", color:"#888", border:"1px solid #E0DDD5", fontWeight:600, fontSize:13 })}>
+                    Log Another
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -1341,6 +1380,17 @@ export default function PledgeBook() {
             </div>
           ) : (
             <div>
+              {/* Activity logging kill-switch */}
+              <div style={{ background:"white", borderRadius:8, padding:"14px 18px", marginBottom:14 }}>
+                <div style={{ fontSize:11, fontWeight:800, color:"#aaa", letterSpacing:"0.5px", marginBottom:4 }}>📝 PNM ACTIVITY LOGGING</div>
+                <div style={{ fontSize:12, color:"#aaa", marginBottom:10 }}>
+                  {loggingOpen ? "Open — PNMs can log activities." : "Closed — PNMs can't log new activities."}
+                </div>
+                <button onClick={toggleLogging} style={btn({ width:"100%", padding:13, fontSize:13, background: loggingOpen ? "#B83232" : "#2E8B57", color:"white" })}>
+                  {loggingOpen ? "🔒 CLOSE LOGGING" : "🔓 REOPEN LOGGING"}
+                </button>
+              </div>
+
               {/* Scavenger Hunt admin panel */}
               <div style={{ background:"white", borderRadius:8, padding:"14px 18px", marginBottom:14 }}>
                 <div onClick={() => setScavPanelOpen(o => !o)} style={{ display:"flex", alignItems:"center", justifyContent:"space-between", cursor:"pointer" }}>
@@ -1579,10 +1629,10 @@ export default function PledgeBook() {
                 const med = calcMedians();
                 const metrics = [
                   { label:"Pts",          avg: avg.total,            med: med.total,            color:"#C9A84C" },
+                  { label:"Events",       avg: avg.event,             med: med.event,            color:"#D9822B" },
                   { label:"Interviews",   avg: avg.interview_active, med: med.interview_active, color:"#4A90D9" },
                   { label:"Sigs",         avg: avg.sig_active,       med: med.sig_active,       color:"#7B5EA7" },
                   { label:"PNM 1-on-1s",  avg: avg.pnm_interview,    med: med.pnm_interview,    color:"#2E8B57" },
-                  { label:"Events",       avg: avg.event,             med: med.event,            color:"#D9822B" },
                 ];
                 return (
                   <div style={{ background:"white", borderRadius:8, padding:"12px 18px", marginBottom:14 }}>
@@ -1604,15 +1654,27 @@ export default function PledgeBook() {
 
               {/* PNM Activity Breakdown */}
               <div style={{ background:"white", borderRadius:8, padding:"14px 18px", marginBottom:14, overflowX:"auto" }}>
-                <div style={{ fontSize:11, fontWeight:800, color:"#aaa", letterSpacing:"0.5px", marginBottom:12 }}>PNM ACTIVITY BREAKDOWN (APPROVED)</div>
+                <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:8, marginBottom:12, flexWrap:"wrap" }}>
+                  <div style={{ fontSize:11, fontWeight:800, color:"#aaa", letterSpacing:"0.5px" }}>PNM ACTIVITY BREAKDOWN (APPROVED)</div>
+                  <div style={{ display:"flex", gap:4 }}>
+                    {[{ alpha:false, label:"By points" }, { alpha:true, label:"A–Z" }].map(o => (
+                      <button key={o.label} onClick={() => setSortAlpha(o.alpha)} style={btn({
+                        padding:"4px 12px", borderRadius:20, fontSize:11,
+                        background: sortAlpha===o.alpha ? "#1A2035" : "white",
+                        color:      sortAlpha===o.alpha ? "#C9A84C" : "#888",
+                        border:     sortAlpha===o.alpha ? "none" : "1px solid #E0DDD5",
+                      })}>{o.label}</button>
+                    ))}
+                  </div>
+                </div>
                 <table style={{ width:"100%", borderCollapse:"collapse", fontSize:12 }}>
                   <thead>
                     <tr style={{ borderBottom:"2px solid #E0DDD5" }}>
                       <th style={{ textAlign:"left",   padding:"6px 8px 8px 0",  color:"#1A2035", fontWeight:800, fontSize:12 }}>PNM</th>
-                      <th style={{ textAlign:"center", padding:"6px 6px 8px",    color:"#555",    fontWeight:700, fontSize:11 }}>✍️ Sigs</th>
-                      <th style={{ textAlign:"center", padding:"6px 6px 8px",    color:"#555",    fontWeight:700, fontSize:11 }}>🤝 Interviews</th>
-                      <th style={{ textAlign:"center", padding:"6px 6px 8px",    color:"#555",    fontWeight:700, fontSize:11 }}>💬 PNM 1-on-1s</th>
                       <th style={{ textAlign:"center", padding:"6px 6px 8px",    color:"#555",    fontWeight:700, fontSize:11 }}>📅 Events</th>
+                      <th style={{ textAlign:"center", padding:"6px 6px 8px",    color:"#555",    fontWeight:700, fontSize:11 }}>🤝 Interviews</th>
+                      <th style={{ textAlign:"center", padding:"6px 6px 8px",    color:"#555",    fontWeight:700, fontSize:11 }}>✍️ Sigs</th>
+                      <th style={{ textAlign:"center", padding:"6px 6px 8px",    color:"#555",    fontWeight:700, fontSize:11 }}>💬 PNM 1-on-1s</th>
                       <th style={{ textAlign:"center", padding:"6px 6px 8px",    color:"#555",    fontWeight:700, fontSize:11 }}>🌟 Bonus</th>
                       <th style={{ textAlign:"center", padding:"6px 0 8px 6px",  color:"#C9A84C", fontWeight:700, fontSize:11 }}>Pts</th>
                     </tr>
@@ -1621,8 +1683,10 @@ export default function PledgeBook() {
                     {(() => {
                       const bd  = pnmBreakdown();
                       const lb  = Object.fromEntries(fullLeaderboard());
-                      // Sort by total points desc
-                      const sorted = [...PNM_NAMES].sort((a, b) => (lb[b] || 0) - (lb[a] || 0));
+                      // Sort by total points desc, or alphabetical by name
+                      const sorted = sortAlpha
+                        ? [...PNM_NAMES].sort((a, b) => a.localeCompare(b))
+                        : [...PNM_NAMES].sort((a, b) => (lb[b] || 0) - (lb[a] || 0));
                       return sorted.map((name, i) => {
                         const r     = bd[name];
                         const pts   = lb[name] || 0;
@@ -1632,10 +1696,10 @@ export default function PledgeBook() {
                             <td style={{ padding:"7px 8px 7px 0", color:"#1A2035", fontWeight: total > 0 ? 600 : 400, whiteSpace:"nowrap" }}>
                               {name.split(" ")[0]} {name.split(" ").slice(-1)[0]}
                             </td>
-                            <td style={{ textAlign:"center", padding:"7px 6px", color: r.sig_active       > 0 ? "#7B5EA7" : "#ccc", fontWeight:700 }}>{r.sig_active       || "—"}</td>
-                            <td style={{ textAlign:"center", padding:"7px 6px", color: r.interview_active > 0 ? "#4A90D9" : "#ccc", fontWeight:700 }}>{r.interview_active || "—"}</td>
-                            <td style={{ textAlign:"center", padding:"7px 6px", color: r.pnm_interview    > 0 ? "#2E8B57" : "#ccc", fontWeight:700 }}>{r.pnm_interview    || "—"}</td>
                             <td style={{ textAlign:"center", padding:"7px 6px", color: r.event            > 0 ? "#D9822B" : "#ccc", fontWeight:700 }}>{r.event            || "—"}</td>
+                            <td style={{ textAlign:"center", padding:"7px 6px", color: r.interview_active > 0 ? "#4A90D9" : "#ccc", fontWeight:700 }}>{r.interview_active || "—"}</td>
+                            <td style={{ textAlign:"center", padding:"7px 6px", color: r.sig_active       > 0 ? "#7B5EA7" : "#ccc", fontWeight:700 }}>{r.sig_active       || "—"}</td>
+                            <td style={{ textAlign:"center", padding:"7px 6px", color: r.pnm_interview    > 0 ? "#2E8B57" : "#ccc", fontWeight:700 }}>{r.pnm_interview    || "—"}</td>
                             <td style={{ textAlign:"center", padding:"7px 6px", color: r.bonus            > 0 ? "#C9A84C" : "#ccc", fontWeight:700 }}>{r.bonus > 0 ? `+${r.bonus}` : "—"}</td>
                             <td style={{ textAlign:"center", padding:"7px 0 7px 6px", color: pts > 0 ? "#C9A84C" : "#ccc", fontWeight:800 }}>{pts || "—"}</td>
                           </tr>
@@ -1696,10 +1760,10 @@ export default function PledgeBook() {
               <div style={{ display:"flex", gap:6, marginBottom:8, flexWrap:"wrap" }}>
                 {[
                   { id:"all",              label:"All types" },
+                  { id:"event",            label:"📅 Events" },
                   { id:"interview_active", label:"🤝 Interviews" },
                   { id:"sig_active",       label:"✍️ Sigs" },
                   { id:"pnm_interview",    label:"💬 PNM 1-on-1" },
-                  { id:"event",            label:"📅 Events" },
                   { id:"bonus",            label:"🌟 Bonus" },
                 ].map(f => (
                   <button key={f.id} onClick={() => setTypeFilter(f.id)} style={btn({
